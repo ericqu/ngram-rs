@@ -32,11 +32,7 @@ fn ngrams_impl(inputs: &[Series], kwargs: NGramsKwargs) -> PolarsResult<Series> 
             }
         };
 
-        let words: Vec<String> = words_ca
-            .into_iter()
-            .flatten()
-            .map(|s| s.to_string())
-            .collect();
+        let words: Vec<String> = words_ca.iter().flatten().map(|s| s.to_string()).collect();
 
         if words.is_empty() {
             return Ok(StringChunked::from_iter(std::iter::empty::<String>()).into_series());

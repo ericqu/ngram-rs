@@ -172,7 +172,7 @@ def test_groupby_aggregation():
     result = (
         df.with_columns(ngrams(pl.col("words"), n_range=[2]).alias("ngrams"))
         .group_by("group")
-        .agg(pl.col("ngrams").flatten())
+        .agg(pl.col("ngrams").list.explode(keep_nulls=False, empty_as_null=False))
         .sort(by=["group", "ngrams"])
     )
     assert_frame_equal(result, expected)

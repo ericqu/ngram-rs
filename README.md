@@ -71,4 +71,5 @@ The library is optimized for:
 - Zero-copy operations where possible
 
 ## Changes
+0.1.3:  Updated to Rust 1.96.1 and Polars 0.54.4
 0.1.2:  Updated to Rust 1.93.1 and Polars 0.53.0 (dropped python 3.9 added 3.14)
