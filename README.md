@@ -60,12 +60,21 @@ result = df.with_columns(
 
 ```rust
 // Rust usage
-use ngram_rs::generate_ngrams;
+use ngram_rs::JoinedWords;
 
-let words = ["the", "quick", "brown", "fox"];
+let mut joined = JoinedWords::default();
+joined.set_words(["the", "quick", "brown", "fox"], " ");
 
-let ngrams = generate_ngrams(&words, &[1, 2, 3], Some(" "));
+for n in [1, 2, 3] {
+    for ngram in joined.ngrams(n) {
+        println!("{ngram}");
+    }
+}
 ```
+
+**Planned deprecation:** the older functions of `ngram_rs` (`generate_ngrams`, `generate_ngrams_owned` and
+`ngrams_as_iterator`) still work, but will be deprecated in a future version. Use `JoinedWords`, which accepts any
+string type and is faster for n-grams of two words or more: see [how to replace them](ngram_rs/README.md#planned-deprecation).
 
 ## Performance
 The library is optimized for:
@@ -83,6 +92,6 @@ The library is optimized for:
 `ngram_rs` requires Rust 1.85 or later, which CI checks.
 
 ## Changes
-0.1.4:  Updated to Rust 1.101.0 and Polars 0.55.2. The plugin is about 4 times faster and is one wheel per platform for all Python versions from 3.10, see its [changes](ngram_polars/README.md#changes). `ngram_rs`: accepts slices of any string type (`&str`, `String`...), and adds `JoinedWords`, which generates n-grams without allocating them.
+0.1.4:  Updated to Rust 1.101.0 and Polars 0.55.2. The plugin is about 4 times faster and is one wheel per platform for all Python versions from 3.10, see its [changes](ngram_polars/README.md#changes). `ngram_rs`: adds `JoinedWords`, which accepts any string type (`&str`, `String`...) and generates n-grams without allocating them; the older functions will be deprecated in a future version.
 0.1.3:  Updated to Rust 1.96.1 and Polars 0.54.4
 0.1.2:  Updated to Rust 1.93.1 and Polars 0.53.0 (dropped python 3.9 added 3.14)
