@@ -1,2 +1,4 @@
 # Generated file: not counted in GitHub's language statistics
 THIRD_PARTY_LICENCES.html linguist-generated
+# Not counted either: the tests of the plugin are longer than its Rust code
+ngram_polars/tests/** -linguist-detectable
