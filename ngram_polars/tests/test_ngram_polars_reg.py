@@ -171,8 +171,9 @@ def test_groupby_aggregation():
     ).sort(by=["group", "ngrams"])
     result = (
         df.with_columns(ngrams(pl.col("words"), n_range=[2]).alias("ngrams"))
-        .group_by("group")
-        .agg(pl.col("ngrams").list.explode(keep_nulls=False, empty_as_null=False))
+        .explode("ngrams")
+        .group_by("group", maintain_order=True)
+        .agg("ngrams")
         .sort(by=["group", "ngrams"])
     )
     assert_frame_equal(result, expected)

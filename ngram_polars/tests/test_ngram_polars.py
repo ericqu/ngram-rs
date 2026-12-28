@@ -2,38 +2,20 @@ import polars as pl
 import sys
 from pathlib import Path
 from polars.testing import assert_series_equal, assert_frame_equal
-import polars.plugins
+from polars.plugins import register_plugin_function
+import ngram_polars
 
 
-# Find the compiled plugin library
-try:
-    import ngram_polars
-    # The .so/.pyd file should be alongside the __init__.py
-    module_dir = Path(ngram_polars.__file__).parent
-    
-    # # Try different possible names
-    # if sys.platform == "win32":
-    #     lib_name = "ngram_polars.pyd"
-    # elif sys.platform == "darwin":
-    #     lib_name = "ngram_polars.so"
-    # else:
-    #     lib_name = "ngram_polars.so"
-    
-    PLUGIN_PATH = module_dir 
-    # PLUGIN_PATH = module_dir / lib_name
-    
-    # # Fallback: look in parent directory
-    # if not PLUGIN_PATH.exists():
-    #     PLUGIN_PATH = module_dir.parent / lib_name
-    
-    # if not PLUGIN_PATH.exists():
-    #     PLUGIN_PATH = Path(".venv/lib/python3.12/site-packages/ngram_polars/ngram_polars.cpython-312-darwin.so")
-   
-    # if not PLUGIN_PATH.exists():
-    #     raise FileNotFoundError(f"Could not find plugin at {PLUGIN_PATH}")
-        
-except ImportError:
-    raise ImportError("ngram_polars not installed. Run: maturin develop --release")
+def call_plugin(kwargs):
+    """Calls the compiled plugin directly, without the checks and defaults of `ngrams`."""
+    return register_plugin_function(
+        plugin_path=Path(ngram_polars.__file__).parent,
+        function_name="ngrams",
+        args=pl.col("words"),
+        kwargs=kwargs,
+        is_elementwise=True,
+    )
+
 
 def test_basic_bigrams():
     """Test basic bigram generation"""
@@ -44,9 +26,7 @@ def test_basic_bigrams():
         ]
     })
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -70,9 +50,7 @@ def test_trigrams():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [3], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -90,9 +68,7 @@ def test_multiple_n_values():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [1, 2, 3], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -113,9 +89,7 @@ def test_custom_delimiter():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2], "delimiter": "_"},
         ).alias("ngrams")
     )
@@ -134,9 +108,7 @@ def test_default_delimiter():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2]},
         ).alias("ngrams")
     )
@@ -155,9 +127,7 @@ def test_empty_list():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -176,9 +146,7 @@ def test_single_word():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -197,9 +165,7 @@ def test_unigrams():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [1], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -223,9 +189,7 @@ def test_multiple_rows():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -249,9 +213,7 @@ def test_with_lazy_api():
     result = (
         df.lazy()
         .with_columns(
-            pl.col("words").register_plugin(
-                lib=PLUGIN_PATH,
-                symbol="ngrams",
+            call_plugin(
                 kwargs={"n_range": [2, 3], "delimiter": " "},
             ).alias("ngrams")
         )
@@ -291,9 +253,7 @@ def test_with_filter():
     result = (
         df.filter(pl.col("category") == "A")
         .with_columns(
-            pl.col("words").register_plugin(
-                lib=PLUGIN_PATH,
-                symbol="ngrams",
+            call_plugin(
                 kwargs={"n_range": [2], "delimiter": "-"},
             ).alias("ngrams")
         )
@@ -312,9 +272,7 @@ def test_large_n_range():
     })
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [1, 2, 5, 10], "delimiter": " "},
         ).alias("ngrams")
     )
@@ -347,14 +305,10 @@ def test_groupby_aggregation():
     }).sort(by=['group','ngrams'])
     
     result = df.with_columns(
-        pl.col("words").register_plugin(
-            lib=PLUGIN_PATH,
-            symbol="ngrams",
+        call_plugin(
             kwargs={"n_range": [2], "delimiter": " "},
         ).alias("ngrams")
-    ).group_by("group").agg(
-        pl.col("ngrams").flatten()
-    ).sort(by=['group','ngrams'])
+    ).explode("ngrams").group_by("group", maintain_order=True).agg("ngrams").sort(by=['group','ngrams'])
     
 
     print("Test: GroupBy Aggregation")

@@ -18,6 +18,20 @@
 
 use std::borrow::Cow;
 
+// Tests the examples of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
+/// Number of n-grams of size `n` in `len` words: 0 when `n` is 0 or larger than `len`.
+fn ngram_count(len: usize, n: usize) -> usize {
+    if n == 0 {
+        0
+    } else {
+        (len + 1).saturating_sub(n)
+    }
+}
+
 /// Generates n-grams from a sequence of words with configurable n-gram sizes and delimiter.
 ///
 /// This function creates n-grams (contiguous sequences of n words) from the input words
@@ -26,8 +40,9 @@ use std::borrow::Cow;
 ///
 /// # Arguments
 ///
-/// * `words` - A slice of String objects representing the input text as individual words
-/// * `n_range` - A slice of usize values specifying which n-gram sizes to generate
+/// * `words` - The input text as individual words
+/// * `n_range` - The n-gram sizes to generate, in this order. A size of 0, or larger than
+///   the number of words, generates nothing
 /// * `delimiter` - Optional delimiter string to use between words in n-grams (defaults to space)
 ///
 /// # Returns
@@ -41,52 +56,43 @@ pub fn generate_ngrams<'a>(
     delimiter: Option<&str>,
 ) -> Vec<Cow<'a, str>> {
     let delimiter = delimiter.unwrap_or(" ");
-    let mut result = Vec::new();
+    let total = n_range.iter().map(|&n| ngram_count(words.len(), n)).sum();
+    let mut result = Vec::with_capacity(total);
 
     for &n in n_range {
-        if n == 0 || n > words.len() {
+        if ngram_count(words.len(), n) == 0 {
             continue;
         }
 
         match n {
-            1 => {
-                // For unigrams, we can use references directly
-                result.extend(words.iter().map(|w| Cow::Borrowed(w.as_str())));
-            }
-            2 => {
-                // For bigrams, we can avoid some intermediate allocations
-                for window in words.windows(2) {
-                    let mut ngram =
-                        String::with_capacity(window[0].len() + window[1].len() + delimiter.len());
-                    ngram.push_str(&window[0]);
-                    ngram.push_str(delimiter);
-                    ngram.push_str(&window[1]);
-                    result.push(Cow::Owned(ngram));
-                }
-            }
-            _ => {
-                // For higher n-grams, use the standard join
-                for window in words.windows(n) {
-                    let ngram = window.join(delimiter);
-                    result.push(Cow::Owned(ngram));
-                }
-            }
+            // For unigrams, we can use references directly
+            1 => result.extend(words.iter().map(|w| Cow::Borrowed(w.as_str()))),
+            // For bigrams, this is faster than the standard join
+            2 => result.extend(words.windows(2).map(|window| {
+                let (first, second) = (&window[0], &window[1]);
+                let mut ngram = String::with_capacity(first.len() + delimiter.len() + second.len());
+                ngram.push_str(first);
+                ngram.push_str(delimiter);
+                ngram.push_str(second);
+                Cow::Owned(ngram)
+            })),
+            _ => result.extend(words.windows(n).map(|w| Cow::Owned(w.join(delimiter)))),
         }
     }
 
     result
 }
 
-/// Generates n-grams and returns owned strings, useful for integration with Polars.
+/// Generates n-grams and returns owned strings.
 ///
 /// This is a convenience wrapper around `generate_ngrams` that converts all results
-/// to owned strings. This is particularly useful when working with data frames or
-/// other structures that require owned data.
+/// to owned strings. When the n-grams are copied somewhere else anyway, such as into the
+/// column of a data frame, [`JoinedWords`] is faster: it does not allocate each of them.
 ///
 /// # Arguments
 ///
-/// * `words` - A slice of String objects representing the input text as individual words
-/// * `n_range` - A slice of usize values specifying which n-gram sizes to generate
+/// * `words` - The input text as individual words
+/// * `n_range` - The n-gram sizes to generate, see [`generate_ngrams`]
 /// * `delimiter` - Delimiter string to use between words in n-grams
 ///
 /// # Returns
@@ -114,20 +120,14 @@ pub fn generate_ngrams_owned(words: &[String], n_range: &[usize], delimiter: &st
 ///
 /// This iterator produces n-grams on-demand rather than generating all at once,
 /// which can be more memory efficient for large inputs or when only a subset of
-/// n-grams is needed.
-///
-/// # Fields
-///
-/// * `words` - Reference to the input words slice
-/// * `n_range` - Reference to the n-gram sizes to generate
-/// * `current_n` - Current index in the n_range being processed
-/// * `current_window` - Current starting position for the sliding window
-/// * `delimiter` - Delimiter to use between words
+/// n-grams is needed. Created by [`ngrams_as_iterator`].
+#[derive(Debug)]
 pub struct NGramIterator<'a> {
     words: &'a [String],
+    /// The sizes left to generate, starting with the current one.
     n_range: &'a [usize],
-    current_n: usize,
-    current_window: usize,
+    /// Start of the next n-gram of the current size.
+    position: usize,
     delimiter: &'a str,
 }
 
@@ -135,41 +135,35 @@ impl<'a> Iterator for NGramIterator<'a> {
     type Item = Cow<'a, str>;
 
     /// Returns the next n-gram in the sequence, or None when all n-grams have been generated.
-    ///
-    /// This implementation uses a state machine that:
-    /// 1. Iterates through each n-value in n_range
-    /// 2. For each n-value, slides a window through the words
-    /// 3. Returns borrowed strings for unigrams, owned strings for higher n-grams
     fn next(&mut self) -> Option<Self::Item> {
-        while self.current_n < self.n_range.len() {
-            let n = self.n_range[self.current_n];
-
-            // Skip invalid n-values
-            if n == 0 || n > self.words.len() {
-                self.current_n += 1;
-                self.current_window = 0;
-                continue;
+        while let Some((&n, next_sizes)) = self.n_range.split_first() {
+            if self.position < ngram_count(self.words.len(), n) {
+                let window = &self.words[self.position..self.position + n];
+                self.position += 1;
+                return Some(match window {
+                    [word] => Cow::Borrowed(word.as_str()),
+                    _ => Cow::Owned(window.join(self.delimiter)),
+                });
             }
-
-            // Check if we have more windows to process for current n-value
-            if self.current_window + n <= self.words.len() {
-                let window = &self.words[self.current_window..self.current_window + n];
-                self.current_window += 1;
-
-                return if n == 1 {
-                    Some(Cow::Borrowed(window[0].as_str()))
-                } else {
-                    Some(Cow::Owned(window.join(self.delimiter)))
-                };
-            } else {
-                self.current_n += 1;
-                self.current_window = 0;
-            }
+            self.n_range = next_sizes;
+            self.position = 0;
         }
-
         None
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let total: usize = self
+            .n_range
+            .iter()
+            .map(|&n| ngram_count(self.words.len(), n))
+            .sum();
+        let left = total - self.position;
+        (left, Some(left))
+    }
 }
+
+impl ExactSizeIterator for NGramIterator<'_> {}
+impl std::iter::FusedIterator for NGramIterator<'_> {}
 
 /// Creates an iterator that generates n-grams lazily.
 ///
@@ -179,8 +173,8 @@ impl<'a> Iterator for NGramIterator<'a> {
 ///
 /// # Arguments
 ///
-/// * `words` - A slice of String objects representing the input text
-/// * `n_range` - A slice of usize values specifying n-gram sizes
+/// * `words` - The input text as individual words
+/// * `n_range` - The n-gram sizes to generate, see [`generate_ngrams`]
 /// * `delimiter` - Optional delimiter string (defaults to space)
 ///
 /// # Returns
@@ -208,9 +202,57 @@ pub fn ngrams_as_iterator<'a>(
     NGramIterator {
         words,
         n_range,
-        current_n: 0,
-        current_window: 0,
+        position: 0,
         delimiter: delimiter.unwrap_or(" "),
+    }
+}
+
+/// Words joined once, from which the n-grams of any size are borrowed.
+///
+/// An n-gram is a part of the joined text, so none of them is allocated. Reuse the same
+/// value for many texts, with [`set_words`](Self::set_words), to also reuse its memory.
+///
+/// # Examples
+///
+/// ```
+/// use ngram_rs::JoinedWords;
+///
+/// let mut joined = JoinedWords::default();
+/// for (text, expected) in [("a b c", vec!["a-b", "b-c"]), ("d e", vec!["d-e"])] {
+///     joined.set_words(text.split(' '), "-");
+///     assert_eq!(joined.ngrams(2).collect::<Vec<_>>(), expected);
+/// }
+/// ```
+#[derive(Debug, Default)]
+pub struct JoinedWords {
+    text: String,
+    /// Where each word starts and ends in `text`.
+    bounds: Vec<(usize, usize)>,
+}
+
+impl JoinedWords {
+    /// Replaces the words, and the delimiter between them.
+    pub fn set_words<I>(&mut self, words: I, delimiter: &str)
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        self.text.clear();
+        self.bounds.clear();
+        for word in words {
+            if !self.bounds.is_empty() {
+                self.text.push_str(delimiter);
+            }
+            let start = self.text.len();
+            self.text.push_str(word.as_ref());
+            self.bounds.push((start, self.text.len()));
+        }
+    }
+
+    /// The n-grams of size `n`: none when `n` is 0 or larger than the number of words.
+    pub fn ngrams(&self, n: usize) -> impl ExactSizeIterator<Item = &str> {
+        (0..ngram_count(self.bounds.len(), n))
+            .map(move |i| &self.text[self.bounds[i].0..self.bounds[i + n - 1].1])
     }
 }
 
@@ -294,5 +336,48 @@ mod tests {
         let result = generate_ngrams_owned(&words, &[2], "+");
 
         assert_eq!(result, vec!["alpha+beta".to_string()]);
+    }
+
+    /// Sizes that give nothing are skipped, whatever their position
+    #[test]
+    fn test_sizes_without_ngrams() {
+        let words = ["a".to_string(), "b".to_string()];
+        let n_range = [0, 3, 2, usize::MAX, 1];
+
+        assert_eq!(generate_ngrams(&words, &n_range, None), ["a b", "a", "b"]);
+        assert!(generate_ngrams(&[], &n_range, None).is_empty());
+        assert!(generate_ngrams(&words, &[], None).is_empty());
+    }
+
+    /// Repeated sizes are generated as many times, in the order given
+    #[test]
+    fn test_order_and_repeated_sizes() {
+        let words = ["a".to_string(), "b".to_string()];
+        let result = generate_ngrams(&words, &[2, 1, 2], None);
+        assert_eq!(result, ["a b", "a", "b", "a b"]);
+    }
+
+    /// Only unigrams are borrowed
+    #[test]
+    fn test_borrowed_unigrams() {
+        let words = ["a".to_string(), "b".to_string()];
+        let result = generate_ngrams(&words, &[1, 2], None);
+        assert!(matches!(result[0], Cow::Borrowed(_)));
+        assert!(matches!(result[2], Cow::Owned(_)));
+    }
+
+    /// Reusing the buffer leaves nothing of the previous words
+    #[test]
+    fn test_joined_words_reused() {
+        let mut joined = JoinedWords::default();
+        assert_eq!(joined.ngrams(1).len(), 0);
+
+        joined.set_words(["one", "two", "three"], "--");
+        assert_eq!(joined.ngrams(3).collect::<Vec<_>>(), ["one--two--three"]);
+        joined.set_words(["é", ""], "→");
+        assert_eq!(joined.ngrams(1).collect::<Vec<_>>(), ["é", ""]);
+        assert_eq!(joined.ngrams(2).collect::<Vec<_>>(), ["é→"]);
+        joined.set_words([""; 0], "→");
+        assert_eq!(joined.ngrams(1).len(), 0);
     }
 }
