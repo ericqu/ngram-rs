@@ -15,7 +15,7 @@ A high-performance n-gram generation library with Rust core and Polars plugin in
 
 ### ngram_rs (Core Library)
 The core Rust library providing:
-- Three different APIs for various use cases
+- Four different APIs for various use cases
 - Optimized implementations for common cases (unigrams, bigrams)
 - Iterator-based lazy generation
 
@@ -25,12 +25,23 @@ The core Rust library providing:
 ```rust
 use ngram_rs::generate_ngrams;
 
-let words = vec!["the", "quick", "brown", "fox"]
-    .into_iter()
-    .map(String::from)
-    .collect::<Vec<_>>();
-
+let words = ["the", "quick", "brown", "fox"]; // or a Vec<String>
 let ngrams = generate_ngrams(&words, &[1, 2, 3], Some(" "));
+assert_eq!(ngrams.len(), 9);
+```
+
+To process many texts, `JoinedWords` is the fastest: the n-grams are borrowed from it, and its memory is reused.
+
+```rust
+use ngram_rs::JoinedWords;
+
+let mut joined = JoinedWords::default();
+for text in ["the quick brown fox", "hello world"] {
+    joined.set_words(text.split(' '), "_");
+    for bigram in joined.ngrams(2) {
+        println!("{bigram}");
+    }
+}
 ```
 
 ## Performance
@@ -39,4 +50,6 @@ The library is optimized for:
 - Minimal memory allocations through Cow<str>
 - Specialized implementations for unigrams and bigrams
 - Efficient windowing algorithms for higher-order n-grams
-- Zero-copy operations where possible
+- No allocation per n-gram with `JoinedWords`, which the Polars plugin uses
+
+Rust 1.85 or later is required.

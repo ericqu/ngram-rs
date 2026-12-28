@@ -1,4 +1,3 @@
-Cargo.lock
 target/
 .vscode/
 .venv/
@@ -10,3 +9,4 @@ __pycache__/
 dist/
 ngram_polars/tests/diagnostics.py
 uv.lock
+.hypothesis/
